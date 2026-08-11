@@ -48,6 +48,9 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	switch qType {
 	case QueryTypeShow:
 		return h.handleShowQuery(ctx, q)
+	case QueryTypeUse:
+		h.UseDB(strings.TrimPrefix(q, "use "))
+		return h.buildEmptyOK()
 	case QueryTypeSet:
 		return h.buildEmptyOK()
 	case QueryTypeBegin, QueryTypeCommit, QueryTypeRollback:
@@ -262,6 +265,7 @@ const (
 	QueryTypeBegin
 	QueryTypeCommit
 	QueryTypeRollback
+	QueryTypeUse
 	QueryTypeOther
 )
 
@@ -271,6 +275,8 @@ func classifyQuery(query string) QueryType {
 	switch {
 	case strings.HasPrefix(q, "select"):
 		return QueryTypeSelect
+	case strings.HasPrefix(q, "use"):
+		return QueryTypeUse
 	case strings.HasPrefix(q, "insert"):
 		return QueryTypeInsert
 	case strings.HasPrefix(q, "update"):
