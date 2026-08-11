@@ -119,7 +119,7 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 
 	switch {
 	case regexp.MustCompile(`(?i)^show\s+databases`).MatchString(query):
-		return h.buildShowDatabasesResult()
+		return h.buildShowDatabasesResult(ctx)
 	case regexp.MustCompile(`(?i)^show\s+tables`).MatchString(query):
 		return h.handleGenericQuery(ctx, query)
 	case regexp.MustCompile(`(?i)^show\s+columns\s+from|^describe\s+|^desc\s+`).MatchString(query):
@@ -136,10 +136,15 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 	}
 }
 
-func (h *Handler) buildShowDatabasesResult() (*mysql.Result, error) {
+func (h *Handler) buildShowDatabasesResult(ctx context.Context) (*mysql.Result, error) {
+	database, err := h.backend.ListDatabases(ctx, "")
+	if err != nil {
+		logrus.Errorf("[conn %d] failed to list databases: %v", h.connID, err)
+	}
 	names := []string{"Database"}
-	rows := [][]any{
-		{h.currentDB},
+	var rows [][]any
+	for _, db := range database {
+		rows = append(rows, []any{db})
 	}
 	return buildTextResult(names, rows)
 }
