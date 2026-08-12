@@ -20,9 +20,11 @@ const (
 )
 
 type Handler struct {
-	backend   *backend.Client
-	connID    uint32
-	currentDB string
+	backend      *backend.Client
+	connID       uint32
+	instanceName string
+	currentDB    string
+	conn         *server.Conn // 存储连接对象以获取连接属性
 }
 
 func NewHandler(b *backend.Client, connID uint32) *Handler {
@@ -34,7 +36,23 @@ func NewHandler(b *backend.Client, connID uint32) *Handler {
 
 func (h *Handler) UseDB(dbName string) error {
 	logrus.Infof("[conn %d] USE database: %s", h.connID, dbName)
-	h.currentDB = dbName
+	if strings.Contains(dbName, "/") {
+		dbs := strings.SplitN(dbName, "/", 2)
+		h.instanceName = dbs[0]
+		h.currentDB = dbs[1]
+	} else {
+		h.currentDB = dbName
+	}
+	return nil
+}
+
+func (h *Handler) setAttributes(attrs map[string]string) error {
+	instanceName := attrs["instance_name"]
+
+	if instanceName != "" {
+		h.instanceName = instanceName
+	}
+
 	return nil
 }
 
@@ -64,8 +82,9 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 
 func (h *Handler) handleGenericQuery(ctx context.Context, query string) (*mysql.Result, error) {
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:      query,
-		Database: h.currentDB,
+		SQL:          query,
+		Database:     h.currentDB,
+		InstanceName: h.instanceName,
 	})
 	if err != nil {
 		if resp != nil && resp.Error != "" {
@@ -137,7 +156,7 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 }
 
 func (h *Handler) buildShowDatabasesResult(ctx context.Context) (*mysql.Result, error) {
-	database, err := h.backend.ListDatabases(ctx, "")
+	database, err := h.backend.ListDatabases(ctx, h.instanceName)
 	if err != nil {
 		logrus.Errorf("[conn %d] failed to list databases: %v", h.connID, err)
 	}
@@ -212,8 +231,9 @@ func (h *Handler) HandleStmtPrepare(query string) (int, int, interface{}, error)
 
 	paramsCount := countPlaceholders(query)
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:      query,
-		Database: h.currentDB,
+		SQL:          query,
+		Database:     h.currentDB,
+		InstanceName: h.instanceName,
 	})
 	if err != nil && resp == nil {
 		return 0, 0, nil, mysql.NewError(ERUnknownError, err.Error())
@@ -233,9 +253,10 @@ func (h *Handler) HandleStmtExecute(stmtContext interface{}, query string, args 
 	_ = stmtContext
 
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:      query,
-		Args:     args,
-		Database: h.currentDB,
+		SQL:          query,
+		Args:         args,
+		Database:     h.currentDB,
+		InstanceName: h.instanceName,
 	})
 	if err != nil {
 		if resp != nil && resp.Error != "" {

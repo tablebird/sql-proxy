@@ -18,17 +18,15 @@ type MySQLServerConfig struct {
 	Addr     string `mapstructure:"addr"`
 	User     string `mapstructure:"user"`
 	Password string `mapstructure:"password"`
-	Database string `mapstructure:"database"`
 }
 
 type BackendConfig struct {
-	BaseURL      string            `mapstructure:"base_url"`
-	Username     string            `mapstructure:"username"`
-	Password     string            `mapstructure:"password"`
-	InstanceName string            `mapstructure:"instance_name"`
-	Timeout      int               `mapstructure:"timeout"`
-	Headers      map[string]string `mapstructure:"headers"`
-	MaxRetries   int               `mapstructure:"max_retries"`
+	BaseURL    string            `mapstructure:"base_url"`
+	Username   string            `mapstructure:"username"`
+	Password   string            `mapstructure:"password"`
+	Timeout    int               `mapstructure:"timeout"`
+	Headers    map[string]string `mapstructure:"headers"`
+	MaxRetries int               `mapstructure:"max_retries"`
 
 	DeprecatedURL string `mapstructure:"url"`
 	DeprecatedKey string `mapstructure:"api_key"`

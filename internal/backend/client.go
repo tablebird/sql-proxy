@@ -33,11 +33,12 @@ type apiResponse struct {
 // ------------------------------------------------------------------
 
 type SQLRequest struct {
-	SQL       string        `json:"sql"`
-	Args      []interface{} `json:"args,omitempty"`
-	Database  string        `json:"database,omitempty"`
-	MaxRows   int           `json:"max_rows,omitempty"`
-	TimeoutMs int           `json:"timeout_ms,omitempty"`
+	SQL          string        `json:"sql"`
+	Args         []interface{} `json:"args,omitempty"`
+	InstanceName string        `json:"instance_name,omitempty"`
+	Database     string        `json:"database,omitempty"`
+	MaxRows      int           `json:"max_rows,omitempty"`
+	TimeoutMs    int           `json:"timeout_ms,omitempty"`
 }
 
 type SQLResponse struct {
@@ -124,9 +125,7 @@ func NewClient(cfg *config.BackendConfig) *Client {
 
 func (c *Client) Execute(ctx context.Context, req *SQLRequest) (*SQLResponse, error) {
 	db := req.Database
-	if db == "" {
-		db = config.AppConfig.MySQLServer.Database
-	}
+	instance := req.InstanceName
 
 	var lastErr error
 	var lastResp *SQLResponse
@@ -136,7 +135,7 @@ func (c *Client) Execute(ctx context.Context, req *SQLRequest) (*SQLResponse, er
 			logrus.Debugf("retry query, attempt %d/%d", attempt, c.cfg.MaxRetries)
 		}
 
-		resp, err := c.doSQLExecute(ctx, req.SQL, req.Args, db)
+		resp, err := c.doSQLExecute(ctx, req.SQL, req.Args, instance, db)
 		if err != nil {
 			lastErr = err
 			lastResp = resp
@@ -167,7 +166,7 @@ func (c *Client) Query(ctx context.Context, sql string, args ...interface{}) (*S
 // 核心：SQL 执行（与接口 5 同结构）
 // ------------------------------------------------------------------
 
-func (c *Client) doSQLExecute(ctx context.Context, sql string, args []interface{}, db string) (*SQLResponse, error) {
+func (c *Client) doSQLExecute(ctx context.Context, sql string, args []interface{}, instanceName string, db string) (*SQLResponse, error) {
 	if err := c.ensureAuthenticated(ctx); err != nil {
 		return nil, err
 	}
@@ -177,7 +176,7 @@ func (c *Client) doSQLExecute(ctx context.Context, sql string, args []interface{
 	}
 
 	form := url.Values{}
-	form.Set("instance_name", c.cfg.InstanceName)
+	form.Set("instance_name", instanceName)
 	form.Set("db_name", db)
 	form.Set("schema_name", "")
 	form.Set("tb_name", "")
@@ -424,9 +423,7 @@ func (c *Client) ListDatabases(ctx context.Context, instanceName string) ([]stri
 	if err := c.ensureAuthenticated(ctx); err != nil {
 		return nil, err
 	}
-	if instanceName == "" {
-		instanceName = c.cfg.InstanceName
-	}
+
 	u := fmt.Sprintf("%s/instance/instance_resource/?instance_name=%s&resource_type=database",
 		strings.TrimRight(c.cfg.BaseURL, "/"), url.QueryEscape(instanceName))
 	return c.listStringResource(ctx, u)
@@ -440,9 +437,7 @@ func (c *Client) ListTables(ctx context.Context, instanceName, dbName string) ([
 	if err := c.ensureAuthenticated(ctx); err != nil {
 		return nil, err
 	}
-	if instanceName == "" {
-		instanceName = c.cfg.InstanceName
-	}
+
 	u := fmt.Sprintf("%s/instance/instance_resource/?instance_name=%s&db_name=%s&resource_type=table",
 		strings.TrimRight(c.cfg.BaseURL, "/"),
 		url.QueryEscape(instanceName), url.QueryEscape(dbName))
@@ -457,9 +452,7 @@ func (c *Client) DescribeTable(ctx context.Context, instanceName, dbName, schema
 	if err := c.ensureAuthenticated(ctx); err != nil {
 		return nil, err
 	}
-	if instanceName == "" {
-		instanceName = c.cfg.InstanceName
-	}
+
 	u := strings.TrimRight(c.cfg.BaseURL, "/") + "/instance/describetable/"
 
 	form := url.Values{}
@@ -494,9 +487,7 @@ func (c *Client) ListColumns(ctx context.Context, instanceName, dbName, schemaNa
 	if err := c.ensureAuthenticated(ctx); err != nil {
 		return nil, err
 	}
-	if instanceName == "" {
-		instanceName = c.cfg.InstanceName
-	}
+
 	u := fmt.Sprintf("%s/instance/instance_resource/?instance_name=%s&db_name=%s&schema_name=%s&tb_name=%s&resource_type=column",
 		strings.TrimRight(c.cfg.BaseURL, "/"),
 		url.QueryEscape(instanceName),

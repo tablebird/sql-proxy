@@ -9,6 +9,7 @@ import (
 	"sql-proxy/internal/backend"
 	"sql-proxy/internal/config"
 
+	. "github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/server"
 	"github.com/sirupsen/logrus"
 )
@@ -37,7 +38,7 @@ func (s *Server) Start() error {
 	}
 
 	logrus.Infof("MySQL proxy server listening on %s", s.cfg.Addr)
-	logrus.Infof("  User: %s, Database: %s", s.cfg.User, s.cfg.Database)
+	logrus.Infof("  User: %s, Database: %s", s.cfg.User)
 
 	for {
 		if s.stopped.Load() {
@@ -67,15 +68,20 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	handler := NewHandler(s.backend, connID)
 
-	if s.cfg.Database != "" {
-		handler.currentDB = s.cfg.Database
-	}
+	config := server.NewServer("5.7.0", DEFAULT_COLLATION_ID, AUTH_NATIVE_PASSWORD, nil, nil)
 
-	connHandler, err := server.NewConn(conn, s.cfg.User, s.cfg.Password, handler)
+	p := server.NewInMemoryProvider()
+	p.AddUser(s.cfg.User, s.cfg.Password)
+
+	connHandler, err := server.NewCustomizedConn(conn, config, p, handler)
 	if err != nil {
 		logrus.Errorf("[conn %d] create connection handler error: %v", connID, err)
 		return
 	}
+
+	attrs := connHandler.Attributes()
+
+	handler.setAttributes(attrs)
 
 	logrus.Infof("[conn %d] authenticated: user=%s", connID, s.cfg.User)
 
