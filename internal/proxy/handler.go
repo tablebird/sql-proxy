@@ -76,7 +76,7 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	case QueryTypeShow:
 		return h.handleShowQuery(ctx, q)
 	case QueryTypeUse:
-		h.UseDB(strings.TrimPrefix(q, "use "))
+		h.UseDB(strings.TrimPrefix(q, "USE "))
 		return h.buildEmptyOK()
 	case QueryTypeSet:
 		return h.buildEmptyOK()
