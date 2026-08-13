@@ -83,7 +83,7 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	case QueryTypeBegin, QueryTypeCommit, QueryTypeRollback:
 		return h.buildEmptyOK()
 	case QueryTypeSelect:
-		return h.handleGenericQuery(ctx, q)
+		return h.handleSelectQuery(ctx, q)
 	default:
 		return h.buildEmptyOK()
 	}
@@ -160,6 +160,15 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 	case strings.HasPrefix(queryLower, "select version()") ||
 		strings.Contains(queryLower, "@@version_comment"):
 		return h.buildVersionResult()
+	default:
+		return h.handleGenericQuery(ctx, query)
+	}
+}
+
+func (h *Handler) handleSelectQuery(ctx context.Context, query string) (*mysql.Result, error) {
+	switch {
+	case regexp.MustCompile(`(?i)select.+from\s+mysql\.user\s+.+`).MatchString(query):
+		return h.buildEmptyOK()
 	default:
 		return h.handleGenericQuery(ctx, query)
 	}
