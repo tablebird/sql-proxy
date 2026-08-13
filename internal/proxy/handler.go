@@ -142,7 +142,6 @@ func (h *Handler) convertToMySQLResult(resp *backend.SQLResponse) (*mysql.Result
 }
 
 func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Result, error) {
-	query = strings.TrimSpace(query)
 	queryLower := strings.ToLower(query)
 
 	switch {
@@ -156,6 +155,8 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 		return h.buildShowVariablesResult()
 	case regexp.MustCompile(`(?i)^show\s+status`).MatchString(query):
 		return h.buildShowStatusResult()
+	case regexp.MustCompile(`(?i)^show\s+create\s+view\s+` + "`?INFORMATION_SCHEMA`?\\..+").MatchString(query):
+		return h.buildCreateViewResult()
 	case strings.HasPrefix(queryLower, "select version()") ||
 		strings.Contains(queryLower, "@@version_comment"):
 		return h.buildVersionResult()
@@ -199,6 +200,12 @@ func (h *Handler) buildShowStatusResult() (*mysql.Result, error) {
 		{"Threads_connected", "1"},
 		{"Queries", "0"},
 	}
+	return buildTextResult(names, rows)
+}
+
+func (h *Handler) buildCreateViewResult() (*mysql.Result, error) {
+	names := []string{"View", "Create View"}
+	rows := [][]any{}
 	return buildTextResult(names, rows)
 }
 
