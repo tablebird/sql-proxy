@@ -11,6 +11,8 @@ import (
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/server"
 	"github.com/sirupsen/logrus"
+
+	"github.com/xwb1989/sqlparser"
 )
 
 const (
@@ -60,7 +62,11 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	logrus.Infof("[conn %d] Query: %s", h.connID, truncateQuery(query))
 	ctx := context.Background()
 
-	q := stripLeadingComments(strings.TrimSpace(query))
+	q, err := stripLeadingComments(strings.TrimSpace(query))
+	if err != nil {
+		return nil, mysql.NewError(ERUnknownError, err.Error())
+	}
+
 	qType := classifyQuery(q)
 
 	switch qType {
@@ -334,20 +340,12 @@ func countPlaceholders(query string) int {
 	return count
 }
 
-func stripLeadingComments(query string) string {
-	q := strings.TrimSpace(query)
-	for {
-		if strings.HasPrefix(q, "/*") {
-			end := strings.Index(q, "*/")
-			if end == -1 {
-				return q
-			}
-			q = strings.TrimSpace(q[end+2:])
-			continue
-		}
-		break
+func stripLeadingComments(sql string) (string, error) {
+	stmt, err := sqlparser.Parse(sql)
+	if err != nil {
+		return "", err
 	}
-	return q
+	return sqlparser.String(stmt), nil
 }
 
 func truncateQuery(q string) string {
