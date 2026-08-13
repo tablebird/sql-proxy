@@ -10,9 +10,12 @@ import (
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/server"
-	"github.com/sirupsen/logrus"
 
-	"github.com/xwb1989/sqlparser"
+	"github.com/pingcap/tidb/pkg/parser"
+	"github.com/pingcap/tidb/pkg/parser/format"
+	_ "github.com/pingcap/tidb/pkg/parser/test_driver"
+
+	"github.com/sirupsen/logrus"
 )
 
 const (
@@ -62,7 +65,7 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	logrus.Infof("[conn %d] Query: %s", h.connID, truncateQuery(query))
 	ctx := context.Background()
 
-	q, err := stripLeadingComments(strings.TrimSpace(query))
+	q, err := stripLeadingComments(query)
 	if err != nil {
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
@@ -341,11 +344,21 @@ func countPlaceholders(query string) int {
 }
 
 func stripLeadingComments(sql string) (string, error) {
-	stmt, err := sqlparser.Parse(sql)
+	p := parser.New()
+
+	stmt, err := p.ParseOneStmt(sql, "", "")
 	if err != nil {
 		return "", err
 	}
-	return sqlparser.String(stmt), nil
+	var buf strings.Builder
+	ctx := format.NewRestoreCtx(format.RestoreStringSingleQuotes|format.RestoreKeyWordUppercase, &buf)
+
+	err = stmt.Restore(ctx)
+
+	if err != nil {
+		return "", err
+	}
+	return buf.String(), nil
 }
 
 func truncateQuery(q string) string {
