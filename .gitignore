@@ -5,6 +5,7 @@
 *.so
 *.dylib
 /sql-proxy
+config.yaml
 
 # Test binary
 *.test
