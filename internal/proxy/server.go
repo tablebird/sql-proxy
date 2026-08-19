@@ -38,7 +38,7 @@ func (s *Server) Start() error {
 	}
 
 	logrus.Infof("MySQL proxy server listening on %s", s.cfg.Addr)
-	logrus.Infof("  User: %s, Database: %s", s.cfg.User)
+	logrus.Infof("  User: %s", s.cfg.User)
 
 	for {
 		if s.stopped.Load() {
@@ -70,10 +70,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	config := server.NewServer("5.7.0", DEFAULT_COLLATION_ID, AUTH_NATIVE_PASSWORD, nil, nil)
 
-	p := server.NewInMemoryProvider()
-	p.AddUser(s.cfg.User, s.cfg.Password)
+	p := server.NewInMemoryAuthenticationHandler(AUTH_NATIVE_PASSWORD)
+	if err := p.AddUser(s.cfg.User, s.cfg.Password); err != nil {
+		logrus.Errorf("[conn %d] add user error: %v", connID, err)
+		return
+	}
 
-	connHandler, err := server.NewCustomizedConn(conn, config, p, handler)
+	connHandler, err := config.NewCustomizedConn(conn, p, handler)
 	if err != nil {
 		logrus.Errorf("[conn %d] create connection handler error: %v", connID, err)
 		return
