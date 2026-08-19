@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 
+	. "github.com/go-mysql-org/go-mysql/mysql"
+
 	"github.com/sirupsen/logrus"
 	"github.com/spf13/viper"
 )
@@ -15,9 +17,11 @@ type Config struct {
 }
 
 type MySQLServerConfig struct {
-	Addr     string `mapstructure:"addr"`
-	User     string `mapstructure:"user"`
-	Password string `mapstructure:"password"`
+	Addr       string `mapstructure:"addr"`
+	Version    string `mapstructure:"version"`
+	AuthMethod string `mapstructure:"auth_method"`
+	User       string `mapstructure:"user"`
+	Password   string `mapstructure:"password"`
 }
 
 type BackendConfig struct {
@@ -44,11 +48,12 @@ func Load(path string) error {
 	viper.SetConfigType("yaml")
 
 	viper.SetDefault("mysql_server.addr", "127.0.0.1:3306")
+	viper.SetDefault("mysql_server.version", "5.7.0")
+	viper.SetDefault("mysql_server.auth_method", AUTH_NATIVE_PASSWORD)
 	viper.SetDefault("mysql_server.user", "root")
 	viper.SetDefault("mysql_server.password", "")
-	viper.SetDefault("mysql_server.database", "test")
 
-	viper.SetDefault("backend.base_url", "https://sqlpara.5upay.com")
+	viper.SetDefault("backend.base_url", "https://sqlpara.example.com")
 	viper.SetDefault("backend.timeout", 30)
 	viper.SetDefault("backend.max_retries", 3)
 

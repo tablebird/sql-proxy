@@ -25,14 +25,14 @@ const (
 )
 
 type Handler struct {
-	backend      *backend.Client
+	backend      backend.Client
 	connID       uint32
 	instanceName string
 	currentDB    string
 	conn         *server.Conn // 存储连接对象以获取连接属性
 }
 
-func NewHandler(b *backend.Client, connID uint32) *Handler {
+func NewHandler(b backend.Client, connID uint32) *Handler {
 	return &Handler{
 		backend: b,
 		connID:  connID,

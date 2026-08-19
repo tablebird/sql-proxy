@@ -16,14 +16,14 @@ import (
 
 type Server struct {
 	cfg      *config.MySQLServerConfig
-	backend  *backend.Client
+	backend  backend.Client
 	listener net.Listener
 	connID   uint32
 	wg       sync.WaitGroup
 	stopped  atomic.Bool
 }
 
-func NewServer(cfg *config.MySQLServerConfig, backendClient *backend.Client) *Server {
+func NewServer(cfg *config.MySQLServerConfig, backendClient backend.Client) *Server {
 	return &Server{
 		cfg:     cfg,
 		backend: backendClient,
@@ -68,9 +68,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	handler := NewHandler(s.backend, connID)
 
-	config := server.NewServer("5.7.0", DEFAULT_COLLATION_ID, AUTH_NATIVE_PASSWORD, nil, nil)
+	config := server.NewServer(s.cfg.Version, DEFAULT_COLLATION_ID, s.cfg.AuthMethod, nil, nil)
 
-	p := server.NewInMemoryAuthenticationHandler(AUTH_NATIVE_PASSWORD)
+	p := server.NewInMemoryAuthenticationHandler(s.cfg.AuthMethod)
 	if err := p.AddUser(s.cfg.User, s.cfg.Password); err != nil {
 		logrus.Errorf("[conn %d] add user error: %v", connID, err)
 		return

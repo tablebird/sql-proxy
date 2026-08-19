@@ -110,17 +110,7 @@ Dockerfile 使用多阶段构建：
    - 使用 Docker secrets 或环境变量管理敏感数据
    - 使用私有镜像仓库
 
-2. **监控**：
-   - 集成日志系统（ELK Stack、Splunk 等）
-   - 配置 Prometheus 指标收集
-   - 设置告警规则
-
-3. **高可用**：
-   - 使用 Kubernetes 编排多个副本
-   - 配置负载均衡
-   - 实现优雅关闭（graceful shutdown）
-
-4. **资源限制**：
+2. **资源限制**：
    ```yaml
    services:
      sql-proxy:
