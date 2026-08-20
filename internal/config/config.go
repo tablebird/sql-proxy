@@ -31,6 +31,7 @@ type BackendConfig struct {
 	Timeout    int               `mapstructure:"timeout"`
 	Headers    map[string]string `mapstructure:"headers"`
 	MaxRetries int               `mapstructure:"max_retries"`
+	ProxyUrl   string            `mapstructure:"proxy_url"`
 
 	DeprecatedURL string `mapstructure:"url"`
 	DeprecatedKey string `mapstructure:"api_key"`

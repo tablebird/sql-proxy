@@ -7,6 +7,9 @@ backend:
   # sqlpara 平台基础地址
   base_url: "https://sqlpara.example.com"
 
+  #代理
+  proxy_url: 
+
   # sqlpara 平台登录账号（对应接口 1 POST /authenticate）
   username: "root"
   password: "123456"

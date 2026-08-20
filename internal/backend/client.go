@@ -4,9 +4,12 @@ import (
 	"context"
 	"net/http"
 	"net/http/cookiejar"
+	"net/url"
 	"time"
 
 	"sql-proxy/internal/config"
+
+	"github.com/sirupsen/logrus"
 )
 
 // ------------------------------------------------------------------
@@ -59,11 +62,24 @@ type Client interface {
 
 func NewClient(cfg *config.BackendConfig) Client {
 	jar, _ := cookiejar.New(nil)
+
+	var transport *http.Transport
+	if cfg.ProxyUrl != "" {
+		proxyUrl, err := url.Parse(cfg.ProxyUrl)
+		if err != nil {
+			logrus.WithError(err).Error("Failed to parse proxy URL")
+		} else {
+			transport = &http.Transport{
+				Proxy: http.ProxyURL(proxyUrl),
+			}
+		}
+	}
 	return &sqlParaClient{
 		cfg: cfg,
 		httpClient: &http.Client{
-			Timeout: time.Duration(cfg.Timeout) * time.Second,
-			Jar:     jar,
+			Transport: transport,
+			Timeout:   time.Duration(cfg.Timeout) * time.Second,
+			Jar:       jar,
 		},
 		cookieJar: jar,
 	}
