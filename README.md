@@ -194,7 +194,3 @@ config-example.yaml  配置示例
 Dockerfile           Docker 镜像构建文件
 docker-compose.yml   Docker Compose 配置
 ```
-
-## 许可证
-
-当前仓库未包含许可证声明。如需对外发布，请根据项目实际授权方式补充许可证文件。
