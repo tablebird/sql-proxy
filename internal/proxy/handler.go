@@ -103,9 +103,9 @@ func (h *Handler) handleSubmit(ctx context.Context, result *sql.ParseResult) (*m
 	if err != nil {
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
-	_ = resp
-
-	return h.buildEmptyOK()
+	return &mysql.Result{
+		StatusMessage: resp.Message,
+	}, nil
 }
 
 func (h *Handler) handleGenericQuery(ctx context.Context, query string) (*mysql.Result, error) {
@@ -115,8 +115,8 @@ func (h *Handler) handleGenericQuery(ctx context.Context, query string) (*mysql.
 		InstanceName: h.instanceName,
 	})
 	if err != nil {
-		if resp != nil && resp.Error != "" {
-			return nil, mysql.NewError(ERUnknownError, resp.Error)
+		if resp != nil && resp.Error() != "" {
+			return nil, mysql.NewError(ERUnknownError, resp.Error())
 		}
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
@@ -313,8 +313,8 @@ func (h *Handler) HandleStmtExecute(stmtContext interface{}, query string, args 
 		InstanceName: h.instanceName,
 	})
 	if err != nil {
-		if resp != nil && resp.Error != "" {
-			return nil, mysql.NewError(ERUnknownError, resp.Error)
+		if resp != nil && resp.Error() != "" {
+			return nil, mysql.NewError(ERUnknownError, resp.Error())
 		}
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}

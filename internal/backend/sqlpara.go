@@ -234,7 +234,7 @@ func (c *sqlParaClient) doSQLSubmit(ctx context.Context, req *SQLRequest) (*SQLR
 		return nil, err
 	}
 	u := strings.TrimRight(c.cfg.BaseURL, "/") + "/api/v1/workflow/"
-	httpResp, _, err := c.doJsonPost(ctx, u, bytes)
+	httpResp, respBody, err := c.doJsonPost(ctx, u, bytes)
 
 	if err != nil {
 		return nil, err
@@ -244,8 +244,20 @@ func (c *sqlParaClient) doSQLSubmit(ctx context.Context, req *SQLRequest) (*SQLR
 		return nil, fmt.Errorf("status code: %d", httpResp.StatusCode)
 	}
 
+	var resp map[string]interface{}
+	if err := json.Unmarshal(respBody, &resp); err != nil {
+		return nil, fmt.Errorf("parse response: %w, body: %s", err, truncateString(string(respBody), 500))
+	}
+
+	var data []byte
+	if workflow, ok := resp["workflow"]; ok {
+		data, _ = json.Marshal(workflow)
+	} else {
+		logrus.Warnf("response does not contain 'workflow' field, returning full response: %s", truncateString(string(respBody), 500))
+	}
 	return &SQLResponse{
 		Success: true,
+		Message: string(data),
 	}, nil
 }
 
@@ -277,7 +289,7 @@ func (c *sqlParaClient) doSQLExecute(ctx context.Context, req *SQLRequest) (*SQL
 		return nil, fmt.Errorf("parse response: %w, body: %s", err, truncateString(string(respBody), 500))
 	}
 	if apiResp.Status != 0 {
-		return &SQLResponse{Success: false, Error: apiResp.Msg},
+		return &SQLResponse{Success: false, Message: apiResp.Msg},
 			fmt.Errorf("sqlpara api status=%d msg=%s", apiResp.Status, apiResp.Msg)
 	}
 
@@ -311,7 +323,7 @@ func (c *sqlParaClient) convertQueryData(qd *sqlQueryData) *SQLResponse {
 	// 错误判断
 	if qd.ErrorMsg != nil && *qd.ErrorMsg != "" {
 		resp.Success = false
-		resp.Error = *qd.ErrorMsg
+		resp.Message = *qd.ErrorMsg
 	}
 
 	// 结果集

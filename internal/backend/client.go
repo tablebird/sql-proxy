@@ -36,10 +36,17 @@ func (r *SQLRequest) InterpolateSQL() string {
 
 type SQLResponse struct {
 	Success      bool           `json:"success"`
-	Error        string         `json:"error,omitempty"`
+	Message      string         `json:"message,omitempty"`
 	Results      []*QueryResult `json:"results,omitempty"`
 	RowCount     int64          `json:"row_count,omitempty"`
 	LastInsertID int64          `json:"last_insert_id,omitempty"`
+}
+
+func (r *SQLResponse) Error() string {
+	if r.Success {
+		return ""
+	}
+	return r.Message
 }
 
 type QueryResult struct {
