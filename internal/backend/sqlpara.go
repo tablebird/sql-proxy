@@ -85,6 +85,15 @@ type checkRow struct {
 	ActualAffectedRows string `json:"actual_affected_rows"`
 }
 
+type sqlSubmitResponse struct {
+	ID            int             `json:"id"`
+	WorkflowID    int             `json:"workflow_id"`
+	Workflow      json.RawMessage `json:"workflow"` // workflow原始json，动态结构
+	SqlContent    json.RawMessage `json:"sql_content"`
+	ReviewContent json.RawMessage `json:"review_content"`
+	ExecuteResult json.RawMessage `json:"execute_result"`
+}
+
 type sqlParaClient struct {
 	cfg        *config.BackendConfig
 	httpClient *http.Client
@@ -244,20 +253,14 @@ func (c *sqlParaClient) doSQLSubmit(ctx context.Context, req *SQLRequest) (*SQLR
 		return nil, fmt.Errorf("status code: %d", httpResp.StatusCode)
 	}
 
-	var resp map[string]interface{}
+	var resp sqlSubmitResponse
 	if err := json.Unmarshal(respBody, &resp); err != nil {
 		return nil, fmt.Errorf("parse response: %w, body: %s", err, truncateString(string(respBody), 500))
 	}
 
-	var data []byte
-	if workflow, ok := resp["workflow"]; ok {
-		data, _ = json.Marshal(workflow)
-	} else {
-		logrus.Warnf("response does not contain 'workflow' field, returning full response: %s", truncateString(string(respBody), 500))
-	}
 	return &SQLResponse{
 		Success: true,
-		Message: string(data),
+		Message: string(resp.Workflow),
 	}, nil
 }
 
