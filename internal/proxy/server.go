@@ -1,10 +1,14 @@
 package proxy
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 
 	"sql-proxy/internal/backend"
 	"sql-proxy/internal/config"
@@ -64,7 +68,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	connID := atomic.AddUint32(&s.connID, 1)
-	logrus.Infof("[conn %d] new connection from %s", connID, conn.RemoteAddr())
+	logrus.Debugf("[conn %d] new connection from %s", connID, conn.RemoteAddr())
 
 	handler := NewHandler(s.backend, connID)
 
@@ -78,7 +82,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	connHandler, err := config.NewCustomizedConn(conn, p, handler)
 	if err != nil {
-		logrus.Errorf("[conn %d] create connection handler error: %v", connID, err)
+		if isExpectedProbeError(err) {
+			logrus.Debugf("[conn %d] client disconnected before MySQL handshake: %v", connID, err)
+		} else {
+			logrus.Warnf("[conn %d] create connection handler error: %v", connID, err)
+		}
 		return
 	}
 
@@ -86,7 +94,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	handler.setAttributes(attrs)
 
-	logrus.Infof("[conn %d] authenticated: user=%s", connID, s.cfg.User)
+	logrus.Infof("[conn %d] authenticated: user=%s from %s", connID, s.cfg.User, conn.RemoteAddr())
 
 	for {
 		if s.stopped.Load() {
@@ -101,6 +109,13 @@ func (s *Server) handleConnection(conn net.Conn) {
 			return
 		}
 	}
+}
+
+func isExpectedProbeError(err error) bool {
+	return strings.Contains(err.Error(), "err EOF") || errors.Is(err, io.EOF) ||
+		errors.Is(err, io.ErrUnexpectedEOF) ||
+		errors.Is(err, syscall.ECONNRESET) ||
+		errors.Is(err, syscall.EPIPE)
 }
 
 func (s *Server) Stop() error {
