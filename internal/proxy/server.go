@@ -68,7 +68,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 	defer conn.Close()
 
 	connID := atomic.AddUint32(&s.connID, 1)
-	logrus.Debugf("[conn %d] new connection from %s", connID, conn.RemoteAddr())
+	remoteAddr := conn.RemoteAddr()
+
+	logrus.Debugf("[conn %d] new connection from %s", connID, remoteAddr)
 
 	handler := NewHandler(s.backend, connID)
 
@@ -82,7 +84,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	connHandler, err := config.NewCustomizedConn(conn, p, handler)
 	if err != nil {
-		if isExpectedProbeError(err) {
+		if isExpectedProbeError(remoteAddr.String(), err) {
 			logrus.Debugf("[conn %d] client disconnected before MySQL handshake: %v", connID, err)
 		} else {
 			logrus.Warnf("[conn %d] create connection handler error: %v", connID, err)
@@ -94,7 +96,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	handler.setAttributes(attrs)
 
-	logrus.Infof("[conn %d] authenticated: user=%s from %s", connID, s.cfg.User, conn.RemoteAddr())
+	logrus.Infof("[conn %d] authenticated: user=%s from %s", connID, s.cfg.User, remoteAddr)
 
 	for {
 		if s.stopped.Load() {
@@ -111,7 +113,10 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}
 }
 
-func isExpectedProbeError(err error) bool {
+func isExpectedProbeError(address string, err error) bool {
+	if strings.HasPrefix(address, "127.0.0.1") {
+		return true
+	}
 	return strings.Contains(err.Error(), "err EOF") || errors.Is(err, io.EOF) ||
 		errors.Is(err, io.ErrUnexpectedEOF) ||
 		errors.Is(err, syscall.ECONNRESET) ||
