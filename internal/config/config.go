@@ -13,10 +13,17 @@ import (
 )
 
 type Config struct {
-	MySQLServer MySQLServerConfig `mapstructure:"mysql_server"`
-	Backend     BackendConfig     `mapstructure:"backend"`
-	Redis       RedisConfig       `mapstructure:"redis"`
-	Log         LogConfig         `mapstructure:"log"`
+	MySQLServer  MySQLServerConfig            `mapstructure:"mysql_server"`
+	Backend      BackendConfig                `mapstructure:"backend"`
+	SQLFunctions map[string]SQLFunctionConfig `mapstructure:"sql_functions"`
+	Redis        RedisConfig                  `mapstructure:"redis"`
+	Log          LogConfig                    `mapstructure:"log"`
+}
+
+type SQLFunctionConfig struct {
+	URL     string            `mapstructure:"url"`
+	Timeout int               `mapstructure:"timeout"`
+	Headers map[string]string `mapstructure:"headers"`
 }
 
 type MySQLServerConfig struct {

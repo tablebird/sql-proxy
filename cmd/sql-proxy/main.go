@@ -5,10 +5,12 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"sql-proxy/internal/backend"
 	"sql-proxy/internal/config"
 	"sql-proxy/internal/proxy"
+	"sql-proxy/internal/sqlfunc"
 	"sql-proxy/internal/store"
 
 	"github.com/sirupsen/logrus"
@@ -28,7 +30,25 @@ func main() {
 
 	backendClient := backend.NewClient(&config.AppConfig.Backend)
 
-	srv := proxy.NewServer(&config.AppConfig.MySQLServer, backendClient)
+	functionRegistry := sqlfunc.NewRegistry()
+	for function, webhookConfig := range config.AppConfig.SQLFunctions {
+		webhook, err := sqlfunc.NewWebhook(
+			webhookConfig.URL,
+			time.Duration(webhookConfig.Timeout)*time.Second,
+			webhookConfig.Headers,
+		)
+		if err != nil {
+			logrus.Fatalf("configure webhook for SQL function %q failed: %v", function, err)
+		}
+		if webhook == nil {
+			logrus.Fatalf("webhook URL for SQL function %q is required", function)
+		}
+		if err := functionRegistry.Register(function, webhook); err != nil {
+			logrus.Fatalf("register SQL function %q failed: %v", function, err)
+		}
+	}
+
+	srv := proxy.NewServerWithFunctionRegistry(&config.AppConfig.MySQLServer, backendClient, functionRegistry)
 
 	errCh := make(chan error, 1)
 	go func() {
