@@ -2,23 +2,32 @@ package sql
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/parser"
+	"github.com/pingcap/tidb/pkg/parser/ast"
 	"github.com/pingcap/tidb/pkg/parser/format"
 	_ "github.com/pingcap/tidb/pkg/parser/test_driver"
 )
 
-// ProxyResult 预处理后的代理上下文
+// ParseResult keeps the parsed SQL AST and its normalized SQL through handling.
 type ParseResult struct {
-	Metadata map[string]any
-	CleanSQL string
+	Metadata            map[string]any
+	CleanSQL            string
+	Statements          []ast.StmtNode
+	FunctionProjections []FunctionProjection
+	FunctionsRewritten  bool
 }
 
 func ParseClientSQL(rawSQL string) (*ParseResult, error) {
-	cleanSQL, err := stripLeadingComments(rawSQL)
+	statements, _, err := parser.New().Parse(rawSQL, "", "")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("parse SQL: %w", err)
+	}
+	cleanSQL, err := restoreStatements(statements)
+	if err != nil {
+		return nil, fmt.Errorf("format SQL: %w", err)
 	}
 	var meta map[string]any
 	// 1. 提取头部第一个多行注释作为元数据 (匹配 /* ... */)
@@ -32,29 +41,23 @@ func ParseClientSQL(rawSQL string) (*ParseResult, error) {
 		}
 	}
 	return &ParseResult{
-		Metadata: meta,
-		CleanSQL: cleanSQL,
+		Metadata:   meta,
+		CleanSQL:   cleanSQL,
+		Statements: statements,
 	}, nil
 }
 
-func stripLeadingComments(sql string) (string, error) {
-	p := parser.New()
-
-	stmtNotes, _, err := p.Parse(sql, "", "")
-	if err != nil {
-		return "", err
-	}
+func restoreStatements(statements []ast.StmtNode) (string, error) {
 	var all_buf strings.Builder
-	lineCount := len(stmtNotes)
-	for _, stmt := range stmtNotes {
+	lineCount := len(statements)
+	for _, stmt := range statements {
 		var buf strings.Builder
 		flags := format.RestoreStringSingleQuotes |
 			format.RestoreKeyWordUppercase |
 			format.RestoreStringWithoutCharset |
 			format.RestoreStringWithoutDefaultCharset
 		ctx := format.NewRestoreCtx(flags, &buf)
-		err = stmt.Restore(ctx)
-		if err != nil {
+		if err := stmt.Restore(ctx); err != nil {
 			return "", err
 		}
 		all_buf.WriteString(buf.String())

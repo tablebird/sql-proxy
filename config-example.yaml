@@ -22,6 +22,19 @@ backend:
   # 额外自定义请求头
   headers:
     # X-Custom-Header: "custom-value"
+
+# Each configured SQL function sends all values in its result column to its webhook.
+sql_functions:
+  email_transform:
+    url: "https://transform.example.com/email"
+    timeout: 10
+    headers: {}
+  # phone_transform:
+  #   url: "https://transform.example.com/phone"
+  #   timeout: 10
+  #   headers:
+  #     Authorization: "Bearer <token>"
+
 redis:
   host: "" # "127.0.0.1:6379"
   port: 6379

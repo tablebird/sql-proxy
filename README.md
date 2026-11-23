@@ -122,8 +122,45 @@ log:
 | `backend.timeout` | `30` | HTTP 请求超时时间，单位为秒 |
 | `backend.max_retries` | `3` | SQL 请求失败后的最大重试次数 |
 | `backend.headers` | 空 | 额外 HTTP 请求头 |
+| `sql_functions.<name>.url` | 空 | 对应 SQL 函数的 HTTPS webhook 地址 |
+| `sql_functions.<name>.timeout` | `10` | 对应 webhook 超时时间，单位为秒 |
+| `sql_functions.<name>.headers` | 空 | 对应 webhook 的额外 HTTP 请求头，可用于鉴权 |
 | `log.level` | `info` | `panic`、`fatal`、`error`、`warn`、`info`、`debug` 或 `trace` |
 | `log.format` | `text` | `text` 或 `json` |
+
+### SQL 自定义函数 Webhook
+
+在配置中为 SQL 函数名指定 webhook，然后客户端即可在 SELECT 投影中调用该函数。代理会把函数投影改写为普通列查询，将后端返回的对应列所有行值按顺序一次性 POST 到 webhook，再用响应值替换指定结果列。函数名和处理行为均由配置决定：
+
+```yaml
+sql_functions:
+  email_transform:
+    url: "https://transform.example.com/email"
+    timeout: 10
+    headers:
+      Authorization: "Bearer <token>"
+  phone_transform:
+    url: "https://transform.example.com/phone"
+    timeout: 10
+```
+
+例如客户端执行：
+
+```sql
+SELECT id, email_transform(email) AS email, phone_transform(phone) AS phone FROM users;
+```
+
+代理发给 webhook 的请求体和预期响应体分别为：
+
+```json
+{"values":["ciphertext-row-1","ciphertext-row-2"]}
+```
+
+```json
+{"values":["plaintext-row-1","plaintext-row-2"]}
+```
+
+每个已配置函数的输出列各发起一次请求；响应 `values` 必须与请求数量一致且顺序对应。未配置的函数不会被代理改写，会原样交给后端。支持普通查询和预处理语句。配置函数目前只支持作为 SELECT 的直接列投影，参数必须是单个字段引用；复杂表达式、WHERE 等其他位置会报错。代理按 SELECT 投影位置（从 0 开始）替换结果，因此可以处理重名列。若自定义函数前面有 `*` 或 `table.*` 投影，因星号展开列数无法在执行前确定，查询会报错；请显式列出前置列。`NULL` 值也会按原顺序发送。Webhook 请求失败或响应格式、数量不匹配时查询会报错。Webhook 必须使用 HTTPS，并可通过 `headers` 配置鉴权。
 
 ## Docker 部署
 

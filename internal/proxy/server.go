@@ -12,6 +12,7 @@ import (
 
 	"sql-proxy/internal/backend"
 	"sql-proxy/internal/config"
+	"sql-proxy/internal/sqlfunc"
 
 	. "github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/server"
@@ -19,18 +20,24 @@ import (
 )
 
 type Server struct {
-	cfg      *config.MySQLServerConfig
-	backend  backend.Client
-	listener net.Listener
-	connID   uint32
-	wg       sync.WaitGroup
-	stopped  atomic.Bool
+	cfg              *config.MySQLServerConfig
+	backend          backend.Client
+	functionRegistry *sqlfunc.Registry
+	listener         net.Listener
+	connID           uint32
+	wg               sync.WaitGroup
+	stopped          atomic.Bool
 }
 
 func NewServer(cfg *config.MySQLServerConfig, backendClient backend.Client) *Server {
+	return NewServerWithFunctionRegistry(cfg, backendClient, nil)
+}
+
+func NewServerWithFunctionRegistry(cfg *config.MySQLServerConfig, backendClient backend.Client, functionRegistry *sqlfunc.Registry) *Server {
 	return &Server{
-		cfg:     cfg,
-		backend: backendClient,
+		cfg:              cfg,
+		backend:          backendClient,
+		functionRegistry: functionRegistry,
 	}
 }
 
@@ -72,7 +79,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 
 	logrus.Debugf("[conn %d] new connection from %s", connID, remoteAddr)
 
-	handler := NewHandler(s.backend, connID)
+	handler := NewHandlerWithFunctionRegistry(s.backend, connID, s.functionRegistry)
 
 	config := server.NewServer(s.cfg.Version, DEFAULT_COLLATION_ID, s.cfg.AuthMethod, nil, nil)
 

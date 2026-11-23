@@ -8,6 +8,7 @@ import (
 
 	"sql-proxy/internal/backend"
 	"sql-proxy/internal/sql"
+	"sql-proxy/internal/sqlfunc"
 
 	"github.com/go-mysql-org/go-mysql/mysql"
 	"github.com/go-mysql-org/go-mysql/server"
@@ -22,17 +23,23 @@ const (
 )
 
 type Handler struct {
-	backend      backend.Client
-	connID       uint32
-	instanceName string
-	currentDB    string
-	conn         *server.Conn // 存储连接对象以获取连接属性
+	backend          backend.Client
+	functionRegistry *sqlfunc.Registry
+	connID           uint32
+	instanceName     string
+	currentDB        string
+	conn             *server.Conn // 存储连接对象以获取连接属性
 }
 
 func NewHandler(b backend.Client, connID uint32) *Handler {
+	return NewHandlerWithFunctionRegistry(b, connID, nil)
+}
+
+func NewHandlerWithFunctionRegistry(b backend.Client, connID uint32, functionRegistry *sqlfunc.Registry) *Handler {
 	return &Handler{
-		backend: b,
-		connID:  connID,
+		backend:          b,
+		functionRegistry: functionRegistry,
+		connID:           connID,
 	}
 }
 
@@ -66,12 +73,15 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	if err != nil {
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
+	if err := sql.RewriteConfiguredFunctions(result, h.sqlFunctionNames()); err != nil {
+		return nil, mysql.NewError(ERUnknownError, err.Error())
+	}
 
 	qType := classifyQuery(result.CleanSQL)
 
 	switch qType {
 	case QueryTypeShow:
-		return h.handleShowQuery(ctx, result.CleanSQL)
+		return h.handleShowQuery(ctx, result)
 	case QueryTypeUse:
 		h.UseDB(strings.TrimPrefix(result.CleanSQL, "USE "))
 		return h.buildEmptyOK()
@@ -80,7 +90,7 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 	case QueryTypeBegin, QueryTypeCommit, QueryTypeRollback:
 		return h.buildEmptyOK()
 	case QueryTypeSelect:
-		return h.handleSelectQuery(ctx, result.CleanSQL)
+		return h.handleSelectQuery(ctx, result)
 	case QueryTypeUpdate, QueryTypeInsert, QueryTypeDelete:
 		return h.handleSubmit(ctx, result)
 	default:
@@ -108,9 +118,21 @@ func (h *Handler) handleSubmit(ctx context.Context, result *sql.ParseResult) (*m
 	}, nil
 }
 
-func (h *Handler) handleGenericQuery(ctx context.Context, query string) (*mysql.Result, error) {
+func (h *Handler) sqlFunctionNames() []string {
+	if h.functionRegistry == nil {
+		return nil
+	}
+	return h.functionRegistry.FunctionNames()
+}
+
+func (h *Handler) handleGenericQuery(ctx context.Context, parsed *sql.ParseResult) (*mysql.Result, error) {
+	return h.executeQuery(ctx, parsed, nil)
+}
+
+func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, args []interface{}) (*mysql.Result, error) {
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:          query,
+		SQL:          parsed.CleanSQL,
+		Args:         args,
 		Database:     h.currentDB,
 		InstanceName: h.instanceName,
 	})
@@ -121,6 +143,9 @@ func (h *Handler) handleGenericQuery(ctx context.Context, query string) (*mysql.
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
 
+	if err := h.functionRegistry.Apply(ctx, resp, parsed.FunctionProjections); err != nil {
+		return nil, mysql.NewError(ERUnknownError, err.Error())
+	}
 	return h.convertToMySQLResult(resp)
 }
 
@@ -160,16 +185,17 @@ func (h *Handler) convertToMySQLResult(resp *backend.SQLResponse) (*mysql.Result
 	return result, nil
 }
 
-func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Result, error) {
+func (h *Handler) handleShowQuery(ctx context.Context, parsed *sql.ParseResult) (*mysql.Result, error) {
+	query := parsed.CleanSQL
 	queryLower := strings.ToLower(query)
 
 	switch {
 	case regexp.MustCompile(`(?i)^show\s+databases`).MatchString(query):
 		return h.buildShowDatabasesResult(ctx)
 	case regexp.MustCompile(`(?i)^show\s+tables`).MatchString(query):
-		return h.handleGenericQuery(ctx, query)
+		return h.handleGenericQuery(ctx, parsed)
 	case regexp.MustCompile(`(?i)^show\s+columns\s+from|^describe\s+|^desc\s+`).MatchString(query):
-		return h.handleGenericQuery(ctx, query)
+		return h.handleGenericQuery(ctx, parsed)
 	case regexp.MustCompile(`(?i)^show\s+variables`).MatchString(query):
 		return h.buildShowVariablesResult()
 	case regexp.MustCompile(`(?i)^show\s+status`).MatchString(query):
@@ -180,18 +206,22 @@ func (h *Handler) handleShowQuery(ctx context.Context, query string) (*mysql.Res
 		strings.Contains(queryLower, "@@version_comment"):
 		return h.buildVersionResult()
 	default:
-		return h.handleGenericQuery(ctx, query)
+		return h.handleGenericQuery(ctx, parsed)
 	}
 }
 
-func (h *Handler) handleSelectQuery(ctx context.Context, query string) (*mysql.Result, error) {
+func (h *Handler) handleSelectQuery(ctx context.Context, parsed *sql.ParseResult) (*mysql.Result, error) {
+	query := parsed.CleanSQL
+	if len(parsed.FunctionProjections) > 0 {
+		return h.handleGenericQuery(ctx, parsed)
+	}
 	switch {
 	case regexp.MustCompile(`(?i)select.+from\s+mysql\.user\s+.+`).MatchString(query):
 		return h.buildEmptyOK()
 	case regexp.MustCompile(`(?i)^select\s+(@@SESSION.)?tx_read_only`).MatchString(query):
 		return h.buildTxReadOnlyResult()
 	default:
-		return h.handleGenericQuery(ctx, query)
+		return h.handleGenericQuery(ctx, parsed)
 	}
 }
 
@@ -284,8 +314,15 @@ func (h *Handler) HandleStmtPrepare(query string) (int, int, interface{}, error)
 	ctx := context.Background()
 
 	paramsCount := countPlaceholders(query)
+	parsed, err := sql.ParseClientSQL(query)
+	if err != nil {
+		return 0, 0, nil, mysql.NewError(ERUnknownError, err.Error())
+	}
+	if err := sql.RewriteConfiguredFunctions(parsed, h.sqlFunctionNames()); err != nil {
+		return 0, 0, nil, mysql.NewError(ERUnknownError, err.Error())
+	}
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:          query,
+		SQL:          parsed.CleanSQL,
 		Database:     h.currentDB,
 		InstanceName: h.instanceName,
 	})
@@ -298,28 +335,25 @@ func (h *Handler) HandleStmtPrepare(query string) (int, int, interface{}, error)
 		columnsCount = len(resp.Results[0].Columns)
 	}
 
-	return paramsCount, columnsCount, query, nil
+	return paramsCount, columnsCount, parsed, nil
 }
 
 func (h *Handler) HandleStmtExecute(stmtContext interface{}, query string, args []interface{}) (*mysql.Result, error) {
 	logrus.Infof("[conn %d] StmtExecute: %s, args count=%d", h.connID, truncateQuery(query), len(args))
 	ctx := context.Background()
-	_ = stmtContext
-
-	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:          query,
-		Args:         args,
-		Database:     h.currentDB,
-		InstanceName: h.instanceName,
-	})
-	if err != nil {
-		if resp != nil && resp.Error() != "" {
-			return nil, mysql.NewError(ERUnknownError, resp.Error())
+	parsed, ok := stmtContext.(*sql.ParseResult)
+	if !ok || parsed == nil {
+		var err error
+		parsed, err = sql.ParseClientSQL(query)
+		if err != nil {
+			return nil, mysql.NewError(ERUnknownError, err.Error())
 		}
-		return nil, mysql.NewError(ERUnknownError, err.Error())
+		if err := sql.RewriteConfiguredFunctions(parsed, h.sqlFunctionNames()); err != nil {
+			return nil, mysql.NewError(ERUnknownError, err.Error())
+		}
 	}
 
-	return h.convertToMySQLResult(resp)
+	return h.executeQuery(ctx, parsed, args)
 }
 
 func (h *Handler) HandleStmtClose(stmtContext interface{}) error {
