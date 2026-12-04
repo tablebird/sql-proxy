@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"sql-proxy/internal/backend"
@@ -153,5 +154,48 @@ func TestDifferentConfiguredFunctionsUseTheirOwnInvokers(t *testing.T) {
 	}
 	if got := b.response.Results[0].Rows[0]; got[0] != "plain-email" || got[1] != "plain-phone" {
 		t.Fatalf("result row = %#v", got)
+	}
+}
+
+func TestSQLSelectLimitCanBeSetAndResetToDefault(t *testing.T) {
+	rows := [][]interface{}{{1, "one"}, {2, "two"}, {3, "three"}}
+	b := newTestBackend([]string{"id", "value"}, rows)
+	handler := NewHandler(b, 1)
+
+	if _, err := handler.HandleQuery("SET sql_select_limit=2"); err != nil {
+		t.Fatal(err)
+	}
+	result, err := handler.HandleQuery("SELECT id, value FROM items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(result.Resultset.RowDatas); got != 2 {
+		t.Fatalf("limited row count = %d, want 2", got)
+	}
+	if !strings.HasSuffix(strings.ToLower(b.query), "limit 2") {
+		t.Fatalf("backend query = %q, want an appended LIMIT 2", b.query)
+	}
+
+	if _, err := handler.HandleQuery("SET sql_select_limit=0"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = handler.HandleQuery("SELECT @@SESSION.tx_read_only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(result.Resultset.RowDatas); got != 0 {
+		t.Fatalf("zero-limit row count = %d, want 0", got)
+	}
+
+	b.response = newTestBackend([]string{"id", "value"}, rows).response
+	if _, err := handler.HandleQuery("SET sql_select_limit=DEFAULT"); err != nil {
+		t.Fatal(err)
+	}
+	result, err = handler.HandleQuery("SELECT id, value FROM items")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(result.Resultset.RowDatas); got != 3 {
+		t.Fatalf("default row count = %d, want 3", got)
 	}
 }

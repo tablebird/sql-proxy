@@ -3,6 +3,7 @@ package sql
 import (
 	"encoding/json"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/pingcap/tidb/pkg/parser"
@@ -67,4 +68,64 @@ func restoreStatements(statements []ast.StmtNode) (string, error) {
 	}
 
 	return all_buf.String(), nil
+}
+
+func ApplySelectLimit(parsed *ParseResult, maxRows uint64) (string, bool, error) {
+	if parsed == nil {
+		return "", false, fmt.Errorf("parsed SQL cannot be nil")
+	}
+
+	statements := append([]ast.StmtNode(nil), parsed.Statements...)
+	isSelect := false
+	changed := false
+	for i, statement := range statements {
+		switch stmt := statement.(type) {
+		case *ast.SelectStmt:
+			cloned := *stmt
+			if applyLimit(&cloned.Limit, maxRows) {
+				statements[i] = &cloned
+				changed = true
+			}
+			isSelect = true
+		case *ast.SetOprStmt:
+			cloned := *stmt
+			if applyLimit(&cloned.Limit, maxRows) {
+				statements[i] = &cloned
+				changed = true
+			}
+			isSelect = true
+		default:
+			continue
+		}
+	}
+
+	if !changed {
+		return parsed.CleanSQL, isSelect, nil
+	}
+	limitedSQL, err := restoreStatements(statements)
+	if err != nil {
+		return "", false, fmt.Errorf("format SQL with select limit: %w", err)
+	}
+	return limitedSQL, isSelect, nil
+}
+
+func applyLimit(limit **ast.Limit, maxRows uint64) bool {
+	if *limit == nil {
+		*limit = &ast.Limit{Count: ast.NewValueExpr(maxRows, "", "")}
+		return true
+	}
+
+	count, ok := (*limit).Count.(ast.ValueExpr)
+	if !ok {
+		return false
+	}
+	existingLimit, err := strconv.ParseUint(fmt.Sprint(count.GetValue()), 10, 64)
+	if err != nil || existingLimit <= maxRows {
+		return false
+	}
+
+	cloned := **limit
+	cloned.Count = ast.NewValueExpr(maxRows, "", "")
+	*limit = &cloned
+	return true
 }

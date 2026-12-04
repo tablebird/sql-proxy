@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"sql-proxy/internal/backend"
@@ -23,12 +24,14 @@ const (
 )
 
 type Handler struct {
-	backend          backend.Client
-	functionRegistry *sqlfunc.Registry
-	connID           uint32
-	instanceName     string
-	currentDB        string
-	conn             *server.Conn // 存储连接对象以获取连接属性
+	backend           backend.Client
+	functionRegistry  *sqlfunc.Registry
+	connID            uint32
+	instanceName      string
+	currentDB         string
+	conn              *server.Conn // 存储连接对象以获取连接属性
+	sqlSelectLimit    uint64
+	sqlSelectLimitSet bool
 }
 
 func NewHandler(b backend.Client, connID uint32) *Handler {
@@ -86,11 +89,19 @@ func (h *Handler) HandleQuery(query string) (*mysql.Result, error) {
 		h.UseDB(strings.TrimPrefix(result.CleanSQL, "USE "))
 		return h.buildEmptyOK()
 	case QueryTypeSet:
+		if err := h.handleSetQuery(result.CleanSQL); err != nil {
+			return nil, mysql.NewError(ERUnknownError, err.Error())
+		}
 		return h.buildEmptyOK()
 	case QueryTypeBegin, QueryTypeCommit, QueryTypeRollback:
 		return h.buildEmptyOK()
 	case QueryTypeSelect:
-		return h.handleSelectQuery(ctx, result)
+		response, err := h.handleSelectQuery(ctx, result)
+		if err != nil {
+			return nil, err
+		}
+		h.limitSelectResult(response)
+		return response, nil
 	case QueryTypeUpdate, QueryTypeInsert, QueryTypeDelete:
 		return h.handleSubmit(ctx, result)
 	default:
@@ -130,8 +141,18 @@ func (h *Handler) handleGenericQuery(ctx context.Context, parsed *sql.ParseResul
 }
 
 func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, args []interface{}) (*mysql.Result, error) {
+	query := parsed.CleanSQL
+	isSelect := false
+	if h.sqlSelectLimitSet {
+		var err error
+		query, isSelect, err = sql.ApplySelectLimit(parsed, h.sqlSelectLimit)
+		if err != nil {
+			return nil, mysql.NewError(ERUnknownError, err.Error())
+		}
+	}
+
 	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:          parsed.CleanSQL,
+		SQL:          query,
 		Args:         args,
 		Database:     h.currentDB,
 		InstanceName: h.instanceName,
@@ -141,6 +162,14 @@ func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, arg
 			return nil, mysql.NewError(ERUnknownError, resp.Error())
 		}
 		return nil, mysql.NewError(ERUnknownError, err.Error())
+	}
+
+	if isSelect {
+		for _, result := range resp.Results {
+			if uint64(len(result.Rows)) > h.sqlSelectLimit {
+				result.Rows = result.Rows[:int(h.sqlSelectLimit)]
+			}
+		}
 	}
 
 	if err := h.functionRegistry.Apply(ctx, resp, parsed.FunctionProjections); err != nil {
@@ -287,6 +316,34 @@ func (h *Handler) buildTxReadOnlyResult() (*mysql.Result, error) {
 
 func (h *Handler) buildEmptyOK() (*mysql.Result, error) {
 	return &mysql.Result{}, nil
+}
+
+func (h *Handler) handleSetQuery(query string) error {
+	match := regexp.MustCompile(`(?i)^SET\s+(?:(?:SESSION|LOCAL)\s+)?(?:@@(?:SESSION\.)?)?sql_select_limit\s*=\s*(DEFAULT|[0-9]+)\s*;?$`).FindStringSubmatch(query)
+	if match == nil {
+		return nil
+	}
+	if strings.EqualFold(match[1], "DEFAULT") {
+		h.sqlSelectLimitSet = false
+		h.sqlSelectLimit = 0
+		return nil
+	}
+	limit, err := strconv.ParseUint(match[1], 10, 64)
+	if err != nil {
+		return fmt.Errorf("invalid sql_select_limit value %q: %w", match[1], err)
+	}
+	h.sqlSelectLimit = limit
+	h.sqlSelectLimitSet = true
+	return nil
+}
+
+func (h *Handler) limitSelectResult(result *mysql.Result) {
+	if !h.sqlSelectLimitSet || result == nil || result.Resultset == nil {
+		return
+	}
+	if uint64(len(result.Resultset.RowDatas)) > h.sqlSelectLimit {
+		result.Resultset.RowDatas = result.Resultset.RowDatas[:int(h.sqlSelectLimit)]
+	}
 }
 
 func buildTextResult(names []string, rows [][]any) (*mysql.Result, error) {
