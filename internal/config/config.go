@@ -43,6 +43,7 @@ type BackendConfig struct {
 	MaxRetries        int               `mapstructure:"max_retries"`
 	ProxyUrl          string            `mapstructure:"proxy_url"`
 	AuthReuseInterval time.Duration     `mapstructure:"auth_reuse_interval"`
+	MaxSelectLimit    uint64            `mapstructure:"max_select_limit"`
 
 	DeprecatedURL string `mapstructure:"url"`
 	DeprecatedKey string `mapstructure:"api_key"`

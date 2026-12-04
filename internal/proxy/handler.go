@@ -142,21 +142,72 @@ func (h *Handler) handleGenericQuery(ctx context.Context, parsed *sql.ParseResul
 
 func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, args []interface{}) (*mysql.Result, error) {
 	query := parsed.CleanSQL
-	isSelect := false
 	if h.sqlSelectLimitSet {
 		var err error
-		query, isSelect, err = sql.ApplySelectLimit(parsed, h.sqlSelectLimit)
+		query, _, err = sql.ApplySelectLimit(parsed, h.sqlSelectLimit)
 		if err != nil {
 			return nil, mysql.NewError(ERUnknownError, err.Error())
 		}
 	}
 
-	resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
-		SQL:          query,
-		Args:         args,
-		Database:     h.currentDB,
-		InstanceName: h.instanceName,
-	})
+	var (
+		resp *backend.SQLResponse
+		err  error
+	)
+	limitInfo, isSelect := sql.GetSelectLimit(parsed)
+	maxSelectLimit := h.backend.MaxSelectLimit()
+	if isSelect && maxSelectLimit > 0 {
+		// Respect both the SQL limit and the session cap while detecting backend truncation.
+		targetRows := limitInfo.Count
+		if !limitInfo.Static {
+			targetRows = ^uint64(0)
+		}
+		if h.sqlSelectLimitSet && h.sqlSelectLimit < targetRows {
+			targetRows = h.sqlSelectLimit
+		}
+
+		if targetRows > maxSelectLimit {
+			pageParsed := parsed
+			if len(args) > 0 {
+				// Paging rewrites LIMIT literals, so interpolate prepared parameters before parsing pages.
+				interpolatedSQL := sql.InterpolateSQL(query, args)
+				pageParsed, err = sql.ParseClientSQL(interpolatedSQL)
+				if err != nil {
+					return nil, mysql.NewError(ERUnknownError, err.Error())
+				}
+				limitInfo, isSelect = sql.GetSelectLimit(pageParsed)
+				if !isSelect {
+					return nil, mysql.NewError(ERUnknownError, "unable to paginate SELECT query")
+				}
+				targetRows = limitInfo.Count
+				if !limitInfo.Static {
+					targetRows = ^uint64(0)
+				}
+				if h.sqlSelectLimitSet && h.sqlSelectLimit < targetRows {
+					targetRows = h.sqlSelectLimit
+				}
+				args = nil
+			}
+			if !limitInfo.Static {
+				return nil, mysql.NewError(ERUnknownError, "cannot paginate SELECT with a non-literal LIMIT or OFFSET")
+			}
+			resp, err = h.executePagedSelect(ctx, pageParsed, limitInfo.Offset, targetRows, maxSelectLimit, args)
+		} else {
+			resp, err = h.backend.Execute(ctx, &backend.SQLRequest{
+				SQL:          query,
+				Args:         args,
+				Database:     h.currentDB,
+				InstanceName: h.instanceName,
+			})
+		}
+	} else {
+		resp, err = h.backend.Execute(ctx, &backend.SQLRequest{
+			SQL:          query,
+			Args:         args,
+			Database:     h.currentDB,
+			InstanceName: h.instanceName,
+		})
+	}
 	if err != nil {
 		if resp != nil && resp.Error() != "" {
 			return nil, mysql.NewError(ERUnknownError, resp.Error())
@@ -164,7 +215,7 @@ func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, arg
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
 
-	if isSelect {
+	if h.sqlSelectLimitSet && isSelect {
 		for _, result := range resp.Results {
 			if uint64(len(result.Rows)) > h.sqlSelectLimit {
 				result.Rows = result.Rows[:int(h.sqlSelectLimit)]
@@ -176,6 +227,96 @@ func (h *Handler) executeQuery(ctx context.Context, parsed *sql.ParseResult, arg
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
 	return h.convertToMySQLResult(resp)
+}
+
+func (h *Handler) executePagedSelect(
+	ctx context.Context,
+	parsed *sql.ParseResult,
+	baseOffset, targetRows, pageSize uint64,
+	args []interface{},
+) (*backend.SQLResponse, error) {
+	// Fetch bounded offset/count pages and combine them into one result set.
+	var combined *backend.SQLResponse
+	var combinedResult *backend.QueryResult
+	var fetched uint64
+
+	for fetched < targetRows {
+		rowsToFetch := min(pageSize, targetRows-fetched)
+		if baseOffset > ^uint64(0)-fetched {
+			return nil, fmt.Errorf("SELECT offset overflow")
+		}
+		query, err := sql.ApplySelectPage(parsed, baseOffset+fetched, rowsToFetch)
+		if err != nil {
+			return nil, err
+		}
+
+		resp, err := h.backend.Execute(ctx, &backend.SQLRequest{
+			SQL:          query,
+			Args:         args,
+			Database:     h.currentDB,
+			InstanceName: h.instanceName,
+		})
+		if err != nil {
+			return resp, err
+		}
+		if resp == nil {
+			return nil, fmt.Errorf("backend returned an empty response for paged SELECT")
+		}
+		if len(resp.Results) == 0 {
+			if combined == nil {
+				return resp, nil
+			}
+			break
+		}
+		if len(resp.Results) != 1 {
+			return nil, fmt.Errorf("paged SELECT returned %d result sets, want 1", len(resp.Results))
+		}
+
+		pageResult := resp.Results[0]
+		if pageResult == nil {
+			return nil, fmt.Errorf("backend returned an empty result set for paged SELECT")
+		}
+		if combined == nil {
+			combined = &backend.SQLResponse{
+				Success:      resp.Success,
+				Message:      resp.Message,
+				RowCount:     resp.RowCount,
+				LastInsertID: resp.LastInsertID,
+			}
+			combinedResult = &backend.QueryResult{
+				Columns: append([]string(nil), pageResult.Columns...),
+				Types:   append([]string(nil), pageResult.Types...),
+			}
+		} else if !equalStrings(combinedResult.Columns, pageResult.Columns) ||
+			!equalStrings(combinedResult.Types, pageResult.Types) {
+			return nil, fmt.Errorf("paged SELECT returned inconsistent result columns")
+		}
+
+		pageRows := uint64(len(pageResult.Rows))
+		rowsToAppend := min(pageRows, rowsToFetch)
+		combinedResult.Rows = append(combinedResult.Rows, pageResult.Rows[:int(rowsToAppend)]...)
+		fetched += rowsToAppend
+		if pageRows < rowsToFetch {
+			break
+		}
+	}
+
+	if combined != nil {
+		combined.Results = []*backend.QueryResult{combinedResult}
+	}
+	return combined, nil
+}
+
+func equalStrings(left, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *Handler) convertToMySQLResult(resp *backend.SQLResponse) (*mysql.Result, error) {

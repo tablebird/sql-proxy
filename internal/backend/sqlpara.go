@@ -585,6 +585,10 @@ func (c *sqlParaClient) listStringResource(ctx context.Context, u string) ([]str
 	return list, nil
 }
 
+func (c *sqlParaClient) MaxSelectLimit() uint64 {
+	return c.cfg.MaxSelectLimit
+}
+
 // ------------------------------------------------------------------
 // HTTP 工具
 // ------------------------------------------------------------------

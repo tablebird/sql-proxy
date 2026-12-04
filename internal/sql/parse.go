@@ -75,6 +75,7 @@ func ApplySelectLimit(parsed *ParseResult, maxRows uint64) (string, bool, error)
 		return "", false, fmt.Errorf("parsed SQL cannot be nil")
 	}
 
+	// Rewrite shallow copies so prepared statements can reuse the original AST.
 	statements := append([]ast.StmtNode(nil), parsed.Statements...)
 	isSelect := false
 	changed := false
@@ -109,6 +110,75 @@ func ApplySelectLimit(parsed *ParseResult, maxRows uint64) (string, bool, error)
 	return limitedSQL, isSelect, nil
 }
 
+// SelectLimitInfo describes the top-level LIMIT; Count is unlimited when HasLimit is false.
+type SelectLimitInfo struct {
+	Offset   uint64
+	Count    uint64
+	HasLimit bool
+	Static   bool
+}
+
+func GetSelectLimit(parsed *ParseResult) (SelectLimitInfo, bool) {
+	if parsed == nil || len(parsed.Statements) != 1 {
+		return SelectLimitInfo{}, false
+	}
+
+	var limit *ast.Limit
+	switch stmt := parsed.Statements[0].(type) {
+	case *ast.SelectStmt:
+		limit = stmt.Limit
+	case *ast.SetOprStmt:
+		limit = stmt.Limit
+	default:
+		return SelectLimitInfo{}, false
+	}
+
+	info := SelectLimitInfo{Count: ^uint64(0), Static: true}
+	if limit == nil {
+		return info, true
+	}
+	info.HasLimit = true
+	if info.Count, info.Static = uintExprValue(limit.Count); !info.Static {
+		return info, true
+	}
+	if limit.Offset != nil {
+		info.Offset, info.Static = uintExprValue(limit.Offset)
+	}
+	return info, true
+}
+
+// ApplySelectPage replaces the top-level limit with a single offset/count page.
+func ApplySelectPage(parsed *ParseResult, offset, count uint64) (string, error) {
+	if parsed == nil || len(parsed.Statements) != 1 {
+		return "", fmt.Errorf("select paging requires one parsed statement")
+	}
+
+	statements := append([]ast.StmtNode(nil), parsed.Statements...)
+	newLimit := &ast.Limit{Count: ast.NewValueExpr(count, "", "")}
+	if offset > 0 {
+		newLimit.Offset = ast.NewValueExpr(offset, "", "")
+	}
+
+	switch stmt := statements[0].(type) {
+	case *ast.SelectStmt:
+		cloned := *stmt
+		cloned.Limit = newLimit
+		statements[0] = &cloned
+	case *ast.SetOprStmt:
+		cloned := *stmt
+		cloned.Limit = newLimit
+		statements[0] = &cloned
+	default:
+		return "", fmt.Errorf("select paging requires a SELECT statement")
+	}
+
+	query, err := restoreStatements(statements)
+	if err != nil {
+		return "", fmt.Errorf("format paged SQL: %w", err)
+	}
+	return query, nil
+}
+
 func applyLimit(limit **ast.Limit, maxRows uint64) bool {
 	if *limit == nil {
 		*limit = &ast.Limit{Count: ast.NewValueExpr(maxRows, "", "")}
@@ -128,4 +198,14 @@ func applyLimit(limit **ast.Limit, maxRows uint64) bool {
 	cloned.Count = ast.NewValueExpr(maxRows, "", "")
 	*limit = &cloned
 	return true
+}
+
+// uintExprValue accepts only literal unsigned integers; expressions need evaluation first.
+func uintExprValue(expr ast.ExprNode) (uint64, bool) {
+	value, ok := expr.(ast.ValueExpr)
+	if !ok {
+		return 0, false
+	}
+	parsed, err := strconv.ParseUint(fmt.Sprint(value.GetValue()), 10, 64)
+	return parsed, err == nil
 }

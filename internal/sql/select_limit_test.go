@@ -80,3 +80,26 @@ func TestApplySelectLimitDoesNotMutateParsedStatement(t *testing.T) {
 		}
 	}
 }
+
+func TestGetSelectLimitAndApplySelectPage(t *testing.T) {
+	parsed, err := ParseClientSQL("SELECT * FROM users LIMIT 100 OFFSET 7")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	info, isSelect := GetSelectLimit(parsed)
+	if !isSelect {
+		t.Fatal("GetSelectLimit did not recognize SELECT")
+	}
+	if !info.Static || !info.HasLimit || info.Offset != 7 || info.Count != 100 {
+		t.Fatalf("select limit info = %#v", info)
+	}
+
+	query, err := ApplySelectPage(parsed, 12, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "SELECT * FROM users LIMIT 12,5"; query != want {
+		t.Fatalf("paged query = %q, want %q", query, want)
+	}
+}

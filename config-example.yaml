@@ -18,6 +18,8 @@ backend:
 
   timeout: 30
   max_retries: 3
+  # 单条SQL最大返回行数
+  max_select_limit: 10000
 
   # 额外自定义请求头
   headers:

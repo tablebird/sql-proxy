@@ -79,6 +79,9 @@ type Client interface {
 	Submit(ctx context.Context, req *SQLRequest) (*SQLResponse, error)
 
 	ListDatabases(ctx context.Context, instanceName string) ([]string, error)
+
+	// 后端支持的最大查询行数
+	MaxSelectLimit() uint64
 }
 
 func NewClient(cfg *config.BackendConfig) Client {

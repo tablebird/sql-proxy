@@ -2,6 +2,7 @@ package proxy
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -11,12 +12,19 @@ import (
 )
 
 type testBackend struct {
-	response *backend.SQLResponse
-	query    string
+	response       *backend.SQLResponse
+	query          string
+	queries        []string
+	maxSelectLimit uint64
+	execute        func(*backend.SQLRequest) (*backend.SQLResponse, error)
 }
 
 func (b *testBackend) Execute(_ context.Context, req *backend.SQLRequest) (*backend.SQLResponse, error) {
 	b.query = req.SQL
+	b.queries = append(b.queries, req.SQL)
+	if b.execute != nil {
+		return b.execute(req)
+	}
 	return b.response, nil
 }
 
@@ -30,6 +38,10 @@ func (*testBackend) Submit(context.Context, *backend.SQLRequest) (*backend.SQLRe
 
 func (*testBackend) ListDatabases(context.Context, string) ([]string, error) {
 	return nil, nil
+}
+
+func (b *testBackend) MaxSelectLimit() uint64 {
+	return b.maxSelectLimit
 }
 
 type testInvoker struct {
@@ -197,5 +209,104 @@ func TestSQLSelectLimitCanBeSetAndResetToDefault(t *testing.T) {
 	}
 	if got := len(result.Resultset.RowDatas); got != 3 {
 		t.Fatalf("default row count = %d, want 3", got)
+	}
+}
+
+func TestSelectQueryFetchesRowsAcrossBackendPages(t *testing.T) {
+	tests := []struct {
+		name        string
+		setLimit    bool
+		prepared    bool
+		query       string
+		wantQueries int
+	}{
+		{
+			name:        "session limit without SQL limit",
+			setLimit:    true,
+			query:       "SELECT id, value FROM items",
+			wantQueries: 3,
+		},
+		{
+			name:        "SQL limit larger than backend maximum",
+			query:       "SELECT id, value FROM items LIMIT 5",
+			wantQueries: 3,
+		},
+		{
+			name:        "prepared SQL limit larger than backend maximum",
+			prepared:    true,
+			query:       "SELECT id, value FROM items LIMIT ?",
+			wantQueries: 4,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rows := [][]interface{}{{1, "one"}, {2, "two"}, {3, "three"}, {4, "four"}, {5, "five"}}
+			b := &testBackend{maxSelectLimit: 2}
+			b.execute = func(req *backend.SQLRequest) (*backend.SQLResponse, error) {
+				if strings.Contains(req.SQL, "LIMIT ?") {
+					return &backend.SQLResponse{Success: true, Results: []*backend.QueryResult{{
+						Columns: []string{"id", "value"},
+						Types:   []string{"int", "varchar"},
+					}}}, nil
+				}
+				limitClause := req.SQL[strings.LastIndex(req.SQL, "LIMIT ")+len("LIMIT "):]
+				parts := strings.Split(limitClause, ",")
+				offset, count := 0, 0
+				var err error
+				if len(parts) == 1 {
+					count, err = strconv.Atoi(parts[0])
+				} else {
+					offset, err = strconv.Atoi(parts[0])
+					if err == nil {
+						count, err = strconv.Atoi(parts[1])
+					}
+				}
+				if err != nil {
+					return nil, err
+				}
+				end := min(offset+count, len(rows))
+				pageRows := [][]interface{}{}
+				if offset < len(rows) {
+					pageRows = rows[offset:end]
+				}
+				return &backend.SQLResponse{Success: true, Results: []*backend.QueryResult{{
+					Columns: []string{"id", "value"},
+					Types:   []string{"int", "varchar"},
+					Rows:    pageRows,
+				}}}, nil
+			}
+			handler := NewHandler(b, 1)
+
+			if tt.setLimit {
+				if _, err := handler.HandleQuery("SET sql_select_limit=5"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var resultRowCount int
+			if tt.prepared {
+				_, _, stmtContext, prepareErr := handler.HandleStmtPrepare(tt.query)
+				if prepareErr != nil {
+					t.Fatal(prepareErr)
+				}
+				result, err := handler.HandleStmtExecute(stmtContext, tt.query, []interface{}{5})
+				if err != nil {
+					t.Fatal(err)
+				}
+				resultRowCount = len(result.Resultset.RowDatas)
+			} else {
+				result, err := handler.HandleQuery(tt.query)
+				if err != nil {
+					t.Fatal(err)
+				}
+				resultRowCount = len(result.Resultset.RowDatas)
+			}
+			if got := resultRowCount; got != len(rows) {
+				t.Fatalf("returned row count = %d, want %d", got, len(rows))
+			}
+			if got := len(b.queries); got != tt.wantQueries {
+				t.Fatalf("backend calls = %d, want %d; queries: %v", got, tt.wantQueries, b.queries)
+			}
+		})
 	}
 }
