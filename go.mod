@@ -1,15 +1,6 @@
 module sql-proxy
 
-go 1.26.0
-
-require (
-	github.com/go-mysql-org/go-mysql v1.16.0
-	github.com/pingcap/tidb/pkg/parser v0.0.0-20260813062246-4a3336e26dce
-	github.com/redis/go-redis/v9 v9.23.0
-	github.com/sirupsen/logrus v1.9.3
-	github.com/spf13/viper v1.18.2
-	github.com/stretchr/testify v1.12.1
-)
+go 1.27
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
@@ -44,6 +35,16 @@ require (
 	gopkg.in/ini.v1 v1.67.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
+)
+
+require (
+	github.com/go-mysql-org/go-mysql v1.16.0
+	github.com/pingcap/tidb/pkg/parser v0.0.0-20260813062246-4a3336e26dce
+	github.com/redis/go-redis/v9 v9.23.0
+	github.com/sirupsen/logrus v1.9.3
+	github.com/spf13/viper v1.18.2
+	github.com/stretchr/testify v1.12.1
+	github.com/tablebird/go-sqlpara-sdk v0.1.1
 )
 
 replace github.com/go-mysql-org/go-mysql => github.com/tablebird/go-mysql v1.16.0-fix-bool

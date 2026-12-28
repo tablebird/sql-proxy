@@ -89,6 +89,8 @@ github.com/subosito/gotenv v1.6.0 h1:9NlTDc1FTs4qu0DDq7AEtTPNw6SVm7uBMsUCUjABIf8
 github.com/subosito/gotenv v1.6.0/go.mod h1:Dk4QP5c2W3ibzajGcXpNraDfq2IrhjMIvMSWPKKo0FU=
 github.com/tablebird/go-mysql v1.16.0-fix-bool h1:P8iDDqHp6wWEUQedDgs0gQ37BYe6uU0n1cwMCoaT8rw=
 github.com/tablebird/go-mysql v1.16.0-fix-bool/go.mod h1:VjBTZTTDKL8OMXUAhNbg3VHaVVq9HOXJEBLpAKBFIfE=
+github.com/tablebird/go-sqlpara-sdk v0.1.1 h1:sPaNCb4yLVJuyJYV4WdAs/x+eiuHHM5qauEf5iiggEk=
+github.com/tablebird/go-sqlpara-sdk v0.1.1/go.mod h1:cyOsw0y46hmCHfVyEr18mzR/vekGav962spF5QyliU4=
 github.com/zeebo/xxh3 v1.1.0 h1:s7DLGDK45Dyfg7++yxI0khrfwq9661w9EN78eP/UZVs=
 github.com/zeebo/xxh3 v1.1.0/go.mod h1:IisAie1LELR4xhVinxWS5+zf1lA4p0MW4T+w+W07F5s=
 go.uber.org/atomic v1.11.0/go.mod h1:LUxbIzbOniOlMKjJjyPfpl4v+PKK2cNJn91OQbhoJI0=

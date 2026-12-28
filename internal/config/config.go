@@ -40,7 +40,6 @@ type BackendConfig struct {
 	Password          string            `mapstructure:"password"`
 	Timeout           int               `mapstructure:"timeout"`
 	Headers           map[string]string `mapstructure:"headers"`
-	MaxRetries        int               `mapstructure:"max_retries"`
 	ProxyUrl          string            `mapstructure:"proxy_url"`
 	AuthReuseInterval time.Duration     `mapstructure:"auth_reuse_interval"`
 	MaxSelectLimit    uint64            `mapstructure:"max_select_limit"`
@@ -77,7 +76,6 @@ func Load(path string) error {
 	viper.SetDefault("backend.auth_reuse_interval", 30*time.Minute)
 	viper.SetDefault("backend.password", "")
 	viper.SetDefault("backend.timeout", 30)
-	viper.SetDefault("backend.max_retries", 3)
 
 	viper.SetDefault("log.level", "info")
 	viper.SetDefault("log.format", "text")

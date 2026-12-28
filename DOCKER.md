@@ -58,7 +58,6 @@ backend:
   username: "your_username"
   password: "your_password"
   timeout: 30
-  max_retries: 3
 
 log:
   level: "info"

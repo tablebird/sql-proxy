@@ -17,7 +17,6 @@ backend:
   auth_reuse_interval: 30m
 
   timeout: 30
-  max_retries: 3
   # 单条SQL最大返回行数
   max_select_limit: 10000
 

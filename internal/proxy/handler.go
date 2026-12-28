@@ -278,10 +278,9 @@ func (h *Handler) executePagedSelect(
 		}
 		if combined == nil {
 			combined = &backend.SQLResponse{
-				Success:      resp.Success,
-				Message:      resp.Message,
-				RowCount:     resp.RowCount,
-				LastInsertID: resp.LastInsertID,
+				Success:  resp.Success,
+				Message:  resp.Message,
+				RowCount: resp.RowCount,
 			}
 			combinedResult = &backend.QueryResult{
 				Columns: append([]string(nil), pageResult.Columns...),
@@ -322,7 +321,6 @@ func equalStrings(left, right []string) bool {
 func (h *Handler) convertToMySQLResult(resp *backend.SQLResponse) (*mysql.Result, error) {
 	result := &mysql.Result{
 		AffectedRows: uint64(resp.RowCount),
-		InsertId:     uint64(resp.LastInsertID),
 	}
 
 	if len(resp.Results) == 0 {

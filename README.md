@@ -22,11 +22,11 @@ sqlpara 平台
 - 自动访问 sqlpara 登录页并使用配置的账号登录；
 - 将 SQL、当前数据库和实例名提交到 sqlpara；
 - 将 sqlpara 返回的数据转换为 MySQL 客户端可识别的结果集；
-- 对后端请求执行自动重试，并在认证失效时重新登录。
+- 由 `go-sqlpara-sdk` 自动完成登录授权、Cookie/CSRF 维护与会话失效重登。
 
 ## 环境要求
 
-- Go `1.25` 或更高版本；
+- Go `1.27` 或更高版本（依赖 `go-sqlpara-sdk`）；
 - 可访问 sqlpara 平台；
 - 一个有效的 sqlpara 账号；
 - 若使用 Docker，则需要 Docker Compose。
@@ -100,7 +100,6 @@ backend:
     username: "sqlpara-user"
     password: "change-me"
     timeout: 30
-    max_retries: 3
     headers: {}
 
 log:
@@ -120,7 +119,6 @@ log:
 | `backend.username` | 未设置 | sqlpara 登录账号 |
 | `backend.password` | 未设置 | sqlpara 登录密码 |
 | `backend.timeout` | `30` | HTTP 请求超时时间，单位为秒 |
-| `backend.max_retries` | `3` | SQL 请求失败后的最大重试次数 |
 | `backend.headers` | 空 | 额外 HTTP 请求头 |
 | `sql_functions.<name>.url` | 空 | 对应 SQL 函数的 HTTPS webhook 地址 |
 | `sql_functions.<name>.timeout` | `10` | 对应 webhook 超时时间，单位为秒 |
@@ -219,6 +217,12 @@ log:
 2. **认证失败**：分别确认 MySQL 客户端账号密码和 sqlpara 账号密码；两者属于不同认证层。
 3. **SQL 执行失败**：确认 `backend.base_url` 可访问，并检查 `USE instance/database` 中的实例名和数据库名。
 4. **需要经过网络代理访问 sqlpara**：设置 `backend.proxy_url`，例如 `http://127.0.0.1:7890`。
+
+## SDK 依赖
+
+`internal/backend` 通过 [go-sqlpara-sdk](https://github.com/tablebird/go-sqlpara-sdk) 调用 sqlpara 服务端（Web 授权模式，可同时调用 Web API 与 REST API）。go.mod 中直接按仓库路径引用 tag 版本，无需 `replace` 配置。
+
+SDK 不预设任何 User-Agent 或浏览器请求头，代理所需的 `User-Agent: Mozilla/5.0 sql-proxy/1.0`、`Accept`、`X-Requested-With`、`Origin`、`Referer` 及 `backend.headers` 均在 `internal/backend/sqlpara.go` 注入（其中 `Referer` 由传输层按当前请求 URL 动态设置）；`X-CSRFToken` 由 SDK 仅在不安全方法上自动附加。登录凭证与 Web 会话 Cookie 通过 `SyncHooks` 注入，Cookie 仍缓存在 Redis（兼容旧的 `[]*http.Cookie` 缓存格式）。
 
 ## 项目结构
 
