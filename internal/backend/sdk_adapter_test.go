@@ -1,6 +1,7 @@
 package backend
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"sql-proxy/internal/config"
 	"sql-proxy/internal/store"
 
+	"github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/require"
 	sqlpara "github.com/tablebird/go-sqlpara-sdk"
 )
@@ -201,6 +203,39 @@ func TestSDKAdapterSQLCheckHTTPErrorNotIgnored(t *testing.T) {
 	require.Contains(t, err.Error(), "不存在该实例")
 }
 
+func TestSDKAdapterWorkflowCreateHTTPErrorShowsRealReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /login/":
+			http.SetCookie(w, &http.Cookie{Name: "csrftoken", Value: "csrf-1"})
+		case "POST /authenticate/":
+			http.SetCookie(w, &http.Cookie{Name: "sessionid", Value: "sess-1"})
+			_, _ = w.Write([]byte(`{"status":0,"msg":"ok","data":null}`))
+		case "GET /group/user_all_instances/":
+			_, _ = w.Write([]byte(`{"status":0,"msg":"ok","data":[]}`))
+		case "POST /api/v1/workflow/":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"workflow":["group_id 不存在"],"sql_content":["SQL 内容不能为空"]}`))
+		}
+	}))
+	defer srv.Close()
+
+	cfg := &config.BackendConfig{BaseURL: srv.URL, Username: "u1", Password: "p1", Timeout: 10}
+	sdk, err := newSDKClient(cfg, nil)
+	require.NoError(t, err)
+	c := &sqlParaClient{cfg: cfg, sdk: sdk}
+	_, err = c.Submit(context.Background(), &SQLRequest{
+		Metadata: map[string]any{
+			"db_name": "db1", "instance_id": "1", "workflow_name": "wf", "group_id": "bad",
+		},
+		SQL: "INSERT INTO t VALUES (1)",
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "group_id 不存在")
+	require.Contains(t, err.Error(), "SQL 内容不能为空")
+	require.NotContains(t, err.Error(), "msg=Bad Request")
+}
+
 func TestLoadCachedCookieCompatibility(t *testing.T) {
 	cfg := &config.BackendConfig{BaseURL: "https://sqlpara.example.com", Username: "u1"}
 	cs := &memoryCookieStore{data: map[string][]byte{}}
@@ -235,6 +270,52 @@ func TestLoadCachedCookieCompatibility(t *testing.T) {
 	require.Equal(t, 1, cs.delet)
 
 	var _ store.CookieStore = cs
+}
+
+func TestLogSDKErrorIncludesResponseBodyAndSafeMetadata(t *testing.T) {
+	var buf bytes.Buffer
+	logger := logrus.StandardLogger()
+	origOut, origFormatter, origLevel := logger.Out, logger.Formatter, logger.GetLevel()
+	logger.SetOutput(&buf)
+	logger.SetFormatter(&logrus.JSONFormatter{})
+	logger.SetLevel(logrus.ErrorLevel)
+	defer func() {
+		logger.SetOutput(origOut)
+		logger.SetFormatter(origFormatter)
+		logger.SetLevel(origLevel)
+	}()
+
+	body := `{"workflow":["group_id 不存在"]}`
+	err := &sqlpara.APIError{
+		HTTPStatus: http.StatusBadRequest,
+		Path:       "/api/v1/workflow/",
+		Msg:        "Bad Request",
+		Body:       body,
+	}
+	logSDKError("workflow_create", "INSERT INTO t VALUES (1)", map[string]any{
+		"db_name":   "db1",
+		"group_id":  "g1",
+		"password":  "secret",
+		"sessionid": "sess-1",
+	}, err)
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal(buf.Bytes(), &entry))
+	require.Equal(t, "error", entry["level"])
+	require.Equal(t, "workflow_create", entry["stage"])
+	require.Equal(t, float64(400), entry["http_status"])
+	require.Equal(t, "/api/v1/workflow/", entry["path"])
+	require.Equal(t, body, entry["response_body"])
+	require.Contains(t, entry["error"], "Bad Request")
+
+	meta, ok := entry["metadata"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "db1", meta["db_name"])
+	require.Equal(t, "g1", meta["group_id"])
+	require.NotContains(t, meta, "password")
+	require.NotContains(t, meta, "sessionid")
+	require.NotContains(t, buf.String(), "secret")
+	require.NotContains(t, buf.String(), "sess-1")
 }
 
 func mustJSON(t *testing.T, v any) string {

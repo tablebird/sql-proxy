@@ -141,6 +141,7 @@ func (c *sqlParaClient) PreSubmit(ctx context.Context, req *SQLRequest) error {
 	// SDK 对 HTTP >= 400 直接返回 APIError，避免审核失败被误判为通过。
 	res, err := c.sdk.REST().WorkflowSQLCheck(ctx, instanceID, dbName, req.InterpolateSQL())
 	if err != nil {
+		logSDKError("sqlcheck", req.InterpolateSQL(), req.Metadata, err)
 		return err
 	}
 	if res.ErrorCount > 0 {
@@ -192,6 +193,7 @@ func (c *sqlParaClient) Submit(ctx context.Context, req *SQLRequest) (*SQLRespon
 		Workflow:   workflow,
 	})
 	if err != nil {
+		logSDKError("workflow_create", req.InterpolateSQL(), req.Metadata, err)
 		return nil, err
 	}
 	var resp sqlSubmitResponse
@@ -218,6 +220,7 @@ func (c *sqlParaClient) Execute(ctx context.Context, req *SQLRequest) (*SQLRespo
 		SQLContent:   sql,
 	})
 	if err != nil {
+		logSDKError("query", sql, nil, err)
 		return nil, err
 	}
 
@@ -247,7 +250,12 @@ func (c *sqlParaClient) ListDatabases(ctx context.Context, instanceName string) 
 	if err := c.checkSDK(); err != nil {
 		return nil, err
 	}
-	return c.sdk.Web().Databases(ctx, instanceName)
+	dbs, err := c.sdk.Web().Databases(ctx, instanceName)
+	if err != nil {
+		logSDKError("databases", "", map[string]any{"instance_name": instanceName}, err)
+		return nil, err
+	}
+	return dbs, nil
 }
 
 func (c *sqlParaClient) MaxSelectLimit() uint64 {
@@ -344,4 +352,46 @@ func truncateString(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen] + "..."
+}
+
+// logSDKError 记录 SDK 调用失败的完整上下文。DRF 400 的字段级错误通常只在
+// APIError.Body 中，而 APIError.Error() 仅含 msg（如 "Bad Request"），
+// 因此单独输出 Body 及请求参数以便定位。
+// metadata 仅记录白名单字段，避免泄露凭证或 Cookie。
+func logSDKError(stage, sql string, metadata map[string]any, err error) {
+	if err == nil {
+		return
+	}
+	fields := logrus.Fields{
+		"stage": stage,
+		"error": err.Error(),
+	}
+	if sql != "" {
+		fields["sql"] = truncateString(sql, 500)
+	}
+	if len(metadata) > 0 {
+		safe := make(map[string]any)
+		for _, k := range []string{
+			"db_name", "instance_id", "instance_name", "workflow_name",
+			"group_id", "is_backup", "run_date_start", "run_date_end",
+		} {
+			if v, ok := metadata[k]; ok {
+				safe[k] = v
+			}
+		}
+		if len(safe) > 0 {
+			fields["metadata"] = safe
+		}
+	}
+	var apiErr *sqlpara.APIError
+	if errors.As(err, &apiErr) {
+		fields["http_status"] = apiErr.HTTPStatus
+		fields["api_status"] = apiErr.Status
+		fields["api_msg"] = apiErr.Msg
+		fields["path"] = apiErr.Path
+		if apiErr.Body != "" {
+			fields["response_body"] = apiErr.Body
+		}
+	}
+	logrus.WithFields(fields).Error("sqlpara request failed")
 }

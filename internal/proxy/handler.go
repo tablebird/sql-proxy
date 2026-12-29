@@ -115,6 +115,7 @@ func (h *Handler) handleSubmit(ctx context.Context, result *sql.ParseResult) (*m
 		Metadata: result.Metadata,
 	})
 	if err != nil {
+		logrus.Errorf("[conn %d] sqlcheck failed: %v", h.connID, err)
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
 	resp, err := h.backend.Submit(ctx, &backend.SQLRequest{
@@ -122,6 +123,7 @@ func (h *Handler) handleSubmit(ctx context.Context, result *sql.ParseResult) (*m
 		Metadata: result.Metadata,
 	})
 	if err != nil {
+		logrus.Errorf("[conn %d] workflow submit failed: %v", h.connID, err)
 		return nil, mysql.NewError(ERUnknownError, err.Error())
 	}
 	return &mysql.Result{
